@@ -385,6 +385,20 @@ ipcMain.handle('downloads:statusGwarant', () => {
   return Array.from(lastGwarantDownloads.values());
 });
 
+// "Nowe rozliczenie" (klient, 2026-10-26): czysci liste Kontroli pobran przed kolejnym
+// tygodniem, zeby po pobieraniu bylo widac, ktorym kontom brakuje nowego pliku (stary
+// wiersz z poprzedniego tygodnia mial zielony checkbox). Pliki na dysku zostaja - przy
+// starcie odtwarzanie z folderu bierze tylko pliki z okresu, ktorego konto teraz oczekuje.
+ipcMain.handle('downloads:clear', (_event, source = 'default') => {
+  if (uploadControl) return { ok: false, error: 'Trwa wgrywanie do PartnerTax - poczekaj na koniec albo je zatrzymaj.' };
+  const sourceMap = source === 'gwarant' ? lastGwarantDownloads : lastDownloads;
+  const count = sourceMap.size;
+  sourceMap.clear();
+  persistDownloads();
+  logger.info(`[downloads${source === 'gwarant' ? ' gwarant' : ''}] nowe rozliczenie - wyczyszczono liste (${count} wpisow)`);
+  return { ok: true, count };
+});
+
 // Klient chce miec mozliwosc sprawdzic pobrane pliki przed/po wgraniu do PartnerTax -
 // dwa sposoby: podglad "na zywo" w Finderze/Eksploratorze (folder z biezacej sesji, patrz
 // downloads:showFolder) albo jeden plik ZIP do pobrania/przeslania dalej (patrz

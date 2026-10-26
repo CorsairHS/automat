@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('api', {
   getGwarantDownloadsStatus: () => ipcRenderer.invoke('downloads:statusGwarant'),
   showDownloadsFolder: () => ipcRenderer.invoke('downloads:showFolder'),
   exportDownloadsZip: () => ipcRenderer.invoke('downloads:exportZip'),
+  clearDownloads: (source) => ipcRenderer.invoke('downloads:clear', source),
   onUploadStatus: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('upload:status', listener);

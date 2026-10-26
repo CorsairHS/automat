@@ -603,8 +603,52 @@ function buildDownloadsCheckRow(downloadsCount) {
 
   row.appendChild(showFolderBtn);
   row.appendChild(exportZipBtn);
+  row.appendChild(buildClearListButton('default', downloadsCount, statusSpan));
   row.appendChild(statusSpan);
   return row;
+}
+
+/**
+ * "Nowe rozliczenie (wyczysc liste)" - czysci liste Kontroli pobran (`source`: 'default'
+ * albo 'gwarant') przed kolejnym tygodniem; pliki na dysku zostaja. Bez tego wiersze z
+ * poprzedniego tygodnia mialy zielony checkbox i nie bylo widac, ktoremu kontu brakuje
+ * nowego pliku.
+ */
+function buildClearListButton(source, downloadsCount, statusSpan) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn-secondary';
+  btn.textContent = 'Nowe rozliczenie (wyczysc liste)';
+  btn.title = 'Czysci liste pobranych plikow przed kolejnym tygodniem - pliki na dysku zostaja';
+  btn.disabled = downloadsCount === 0;
+  btn.onclick = async () => {
+    if (bulkRun) {
+      await askDecision({ title: 'Trwa pobieranie', message: 'Poczekaj na koniec pobierania albo je zatrzymaj.', tone: 'warning', actions: [{ id: 'ok', label: 'OK' }] });
+      return;
+    }
+    const choice = await askDecision({
+      title: 'Zaczac nowe rozliczenie?',
+      message:
+        `Lista ${source === 'gwarant' ? 'Kontroli pobran (Gwarant)' : 'Kontroli pobran'} zostanie wyczyszczona - wszystkie konta beda "nie pobrano".\n\n` +
+        'Pliki zostaja na dysku (Pokaz folder pobranych plikow). Potem ustaw okres i kliknij "Pobierz wszystkie".',
+      tone: 'warning',
+      actions: [
+        { id: 'clear', label: 'Wyczysc liste', className: 'btn-run' },
+        { id: 'cancel', label: 'Anuluj' },
+      ],
+    });
+    if (choice !== 'clear') return;
+    const result = await window.api.clearDownloads(source);
+    if (!result.ok) {
+      statusSpan.textContent = `Blad: ${result.error}`;
+      return;
+    }
+    for (const item of source === 'gwarant' ? gwarantReportAccountsCache : reportAccountsCache) {
+      failedKeys.delete(`${item.platformId}:${item.accountId}`);
+    }
+    await refreshChecklists();
+  };
+  return btn;
 }
 
 /**
@@ -1041,6 +1085,14 @@ async function renderGwarantChecklist() {
   runRow.appendChild(statusSpan);
   section.appendChild(runRow);
   section.appendChild(buildBulkPeriodModeRow('gwarant'));
+
+  const clearRow = document.createElement('div');
+  clearRow.className = 'run-row';
+  const clearStatus = document.createElement('span');
+  clearStatus.className = 'run-status';
+  clearRow.appendChild(buildClearListButton('gwarant', downloads.length, clearStatus));
+  clearRow.appendChild(clearStatus);
+  section.appendChild(clearRow);
 
   const list = document.createElement('div');
   list.className = 'checklist-list';
