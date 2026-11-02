@@ -96,8 +96,8 @@ function buildAcceptToggle(storageKey) {
   return label;
 }
 
-const BETWEEN_ACCOUNTS_MIN_MS = 8000;
-const BETWEEN_ACCOUNTS_MAX_MS = 15000;
+const BETWEEN_ACCOUNTS_MIN_MS = 5000;
+const BETWEEN_ACCOUNTS_MAX_MS = 5000;
 // Konto aktualnie pobierane przez "Pobierz wszystkie" i flaga "Zatrzymaj wszystko".
 let bulkRun = null;
 
