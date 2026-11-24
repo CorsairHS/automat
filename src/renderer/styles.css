@@ -377,6 +377,12 @@ input[type='checkbox'] {
 
 /* Przyciski */
 
+/* `display: inline-flex` ponizej przebijal atrybut hidden - "Zatrzymaj" przy wgrywaniu byl
+   widoczny caly czas, takze gdy nic sie nie wgrywalo. */
+[hidden] {
+  display: none !important;
+}
+
 button {
   display: inline-flex;
   align-items: center;

@@ -106,7 +106,7 @@ let bulkRun = null;
  * o reczny plik po bledzie). Zwraca id wybranej akcji. Akcja z keepOpen (np. "Pokaz plik")
  * wykonuje onClick i zostawia panel otwarty.
  */
-function askDecision({ title, message, tone = 'info', actions, overlayClass = '' }) {
+function askDecision({ title, message, tone = 'info', actions, overlayClass = '', content = null }) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = `decision-overlay ${overlayClass}`.trim();
@@ -139,10 +139,12 @@ function askDecision({ title, message, tone = 'info', actions, overlayClass = ''
       row.appendChild(btn);
     }
 
-    box.append(heading, text, row);
+    box.append(heading, text);
+    if (content) box.appendChild(content);
+    box.appendChild(row);
     overlay.appendChild(box);
     document.body.appendChild(overlay);
-    row.querySelector('button')?.focus();
+    (content && content.matches('select, input') ? content : row.querySelector('button'))?.focus();
   });
 }
 
@@ -1122,10 +1124,58 @@ async function refreshGwarantChecklist() {
 }
 
 /**
- * Wiersz "Wgraj do PartnerTax" + akceptacja + Zatrzymaj + status - wspolny dla sekcji
- * wgrywania na dole strony (source 'default') i zakladki Gwarant (source 'gwarant', pliki z
- * osobnej checklisty Gwaranta). Main pozwala na jedno wgrywanie naraz, wiec komunikaty
- * upload:status trafiaja do statusu wiersza, ktory ostatnio wystartowal.
+ * Stan wgrywania trzymany POZA wierszem, bo render() (Zapisz/Usun konta, import sesji, okres
+ * dla wszystkich...) przebudowuje sekcje wgrywania od zera. Wczesniej nowy wiersz wygladal
+ * na bezczynny w trakcie wgrywania: bez "Zatrzymaj", a klikniecie "Wgraj" dawalo tylko
+ * "Blad: Wgrywanie juz trwa." (zgloszenie klienta 2026-11-23). Teraz kazdy nowo zbudowany
+ * wiersz pokazuje trwajace wgrywanie, a wynik trafia do aktualnie widocznego wiersza.
+ */
+const uploadRows = new Map(); // source -> { runBtn, restartBtn, fromBtn, stopBtn, statusSpan }
+let uploadInFlightSource = null; // wgrywanie wystartowane z tego okna (czekamy na wynik)
+let backgroundUploadWatch = null;
+
+function setUploadRowRunning(ui, running) {
+  ui.runBtn.disabled = running;
+  ui.restartBtn.disabled = running;
+  ui.fromBtn.disabled = running;
+  if (running && ui.stopBtn.hidden) ui.stopBtn.disabled = false;
+  ui.stopBtn.hidden = !running;
+}
+
+function setAllUploadRowsRunning(running) {
+  for (const ui of uploadRows.values()) setUploadRowRunning(ui, running);
+}
+
+/**
+ * Wgrywanie trwa w main, ale w tym oknie nikt nie czeka na jego wynik (np. okno bylo
+ * przeladowane) - odpytujemy main, az sie skonczy, i wtedy odblokowujemy przyciski.
+ */
+function watchBackgroundUpload() {
+  if (backgroundUploadWatch || uploadInFlightSource) return;
+  backgroundUploadWatch = setInterval(async () => {
+    let state;
+    try {
+      state = await window.api.getUploadState();
+    } catch {
+      return;
+    }
+    if (state.running || uploadInFlightSource) return;
+    clearInterval(backgroundUploadWatch);
+    backgroundUploadWatch = null;
+    setAllUploadRowsRunning(false);
+    for (const ui of uploadRows.values()) {
+      ui.statusSpan.textContent = 'Wgrywanie zakonczone - sprawdz w Kontroli pobran, ktore pliki sa wgrane.';
+    }
+    await refreshChecklists();
+  }, 2000);
+}
+
+/**
+ * Wiersz "Wgraj do PartnerTax" + "Zacznij od nowa" + "Wgraj od pliku..." + akceptacja +
+ * Zatrzymaj + status - wspolny dla sekcji wgrywania na dole strony (source 'default') i
+ * zakladki Gwarant (source 'gwarant', pliki z osobnej checklisty Gwaranta). Main pozwala na
+ * jedno wgrywanie naraz, wiec komunikaty upload:status trafiaja do statusu wiersza, ktory
+ * ostatnio wystartowal.
  */
 function buildUploadRow({ source, buttonLabel, toggleKey, refreshChecklist }) {
   const runRow = document.createElement('div');
@@ -1145,7 +1195,7 @@ function buildUploadRow({ source, buttonLabel, toggleKey, refreshChecklist }) {
   stopBtn.hidden = true;
   stopBtn.onclick = async () => {
     stopBtn.disabled = true;
-    statusSpan.textContent = 'Zatrzymuje po biezacym pliku...';
+    (uploadRows.get(source) || ui).statusSpan.textContent = 'Zatrzymuje po biezacym pliku...';
     await window.api.stopUpload();
   };
 
@@ -1155,32 +1205,69 @@ function buildUploadRow({ source, buttonLabel, toggleKey, refreshChecklist }) {
   restartBtn.textContent = 'Zacznij od nowa';
   restartBtn.title = 'Wgrywa cala liste od 1. pliku, takze pliki juz wgrane';
 
-  const startUpload = async ({ restart = false } = {}) => {
-    runBtn.disabled = true;
-    restartBtn.disabled = true;
-    stopBtn.hidden = false;
-    stopBtn.disabled = false;
-    uploadStatusElement = statusSpan;
-    statusSpan.textContent = 'Uruchamiam przegladarke...';
+  const fromBtn = document.createElement('button');
+  fromBtn.type = 'button';
+  fromBtn.className = 'btn-secondary';
+  fromBtn.textContent = 'Wgraj od pliku...';
+  fromBtn.title = 'Wybierz plik z listy - automat wgra go razem ze wszystkimi kolejnymi';
+
+  const ui = { runBtn, restartBtn, fromBtn, stopBtn, statusSpan };
+  const previous = uploadRows.get(source);
+  uploadRows.set(source, ui);
+  if (previous) {
+    statusSpan.textContent = previous.statusSpan.textContent;
+    if (uploadStatusElement === previous.statusSpan) uploadStatusElement = statusSpan;
+  }
+  if (uploadInFlightSource) {
+    setUploadRowRunning(ui, true);
+    if (previous && !previous.stopBtn.hidden) stopBtn.disabled = previous.stopBtn.disabled;
+  } else {
+    // Okno moglo stracic stan (przeladowanie) - pytamy main, czy wgrywanie trwa.
+    window.api.getUploadState().then((state) => {
+      if (!state.running || uploadInFlightSource || uploadRows.get(source) !== ui) return;
+      setUploadRowRunning(ui, true);
+      if (state.source === source) {
+        uploadStatusElement = statusSpan;
+        if (!statusSpan.textContent) statusSpan.textContent = 'Wgrywanie trwa...';
+      }
+      watchBackgroundUpload();
+    }).catch(() => {});
+  }
+
+  const startUpload = async (options = {}) => {
+    uploadInFlightSource = source;
+    setAllUploadRowsRunning(true);
+    const startUi = uploadRows.get(source) || ui;
+    uploadStatusElement = startUi.statusSpan;
+    startUi.statusSpan.textContent = 'Uruchamiam przegladarke...';
     let result;
     try {
-      result = await window.api.runUpload({ confirmEach: readToggle(toggleKey), source, restart });
+      result = await window.api.runUpload({ confirmEach: readToggle(toggleKey), source, ...options });
     } catch (err) {
       result = { ok: false, error: err && err.message ? err.message : String(err) };
     } finally {
-      runBtn.disabled = false;
-      restartBtn.disabled = false;
-      stopBtn.hidden = true;
+      uploadInFlightSource = null;
       // Panel akceptacji, ktory moglby zostac otwarty po "Zatrzymaj" z zewnatrz, jest juz
       // nieaktualny.
       document.querySelectorAll('.decision-overlay--upload').forEach((el) => el.remove());
     }
-    if (result.ok) statusSpan.textContent = `Gotowe: wgrano ${result.count} plik(ow).`;
+    // Wiersz mogl zostac przebudowany w trakcie (render()) - piszemy do aktualnego.
+    const endUi = uploadRows.get(source) || ui;
+    if (result.busy) {
+      // Wgrywanie trwa juz w tle (np. wystartowane przed przeladowaniem okna) - zamiast
+      // samego bledu dajemy "Zatrzymaj" i czekamy na jego koniec.
+      setAllUploadRowsRunning(true);
+      endUi.statusSpan.textContent = 'Wgrywanie juz trwa w tle - poczekaj na koniec albo kliknij "Zatrzymaj" (zatrzyma po biezacym pliku).';
+      watchBackgroundUpload();
+      return;
+    }
+    setAllUploadRowsRunning(false);
+    if (result.ok) endUi.statusSpan.textContent = `Gotowe: wgrano ${result.count} plik(ow).`;
     else if (result.stopped) {
       const next = result.nextFile ? ` Nastepny przy wznowieniu: ${result.nextFile.position}/${result.nextFile.total} - ${result.nextFile.fileName}.` : '';
-      statusSpan.textContent = `Zatrzymano: wgrano ${result.count} plik(ow).${next} "${buttonLabel}" dokonczy reszte (juz wgrane sa pomijane).`;
+      endUi.statusSpan.textContent = `Zatrzymano: wgrano ${result.count} plik(ow).${next} "${buttonLabel}" dokonczy reszte (juz wgrane sa pomijane), "Wgraj od pliku..." pozwala wybrac inny plik.`;
     }
-    else statusSpan.textContent = `Blad: ${result.error}`;
+    else endUi.statusSpan.textContent = `Blad: ${result.error}`;
     await refreshChecklist();
   };
 
@@ -1200,8 +1287,51 @@ function buildUploadRow({ source, buttonLabel, toggleKey, refreshChecklist }) {
     if (choice === 'restart') await startUpload({ restart: true });
   };
 
+  // "Wgraj od pliku..." (klient, 2026-11-23): wybor pliku, od ktorego wgrywanie ma ruszyc.
+  fromBtn.onclick = async () => {
+    const showError = (text) => { (uploadRows.get(source) || ui).statusSpan.textContent = `Blad: ${text}`; };
+    let files;
+    try {
+      files = await window.api.listUploadFiles(source);
+    } catch (err) {
+      showError(err && err.message ? err.message : String(err));
+      return;
+    }
+    if (!files.length) {
+      showError('Brak pobranych plikow do wgrania - najpierw pobierz raporty.');
+      return;
+    }
+    const select = document.createElement('select');
+    select.className = 'upload-from-select';
+    select.style.width = '100%';
+    select.style.margin = '8px 0 12px';
+    for (const f of files) {
+      const option = document.createElement('option');
+      option.value = String(f.position);
+      option.textContent = `${f.position}/${files.length} - ${f.fileName}${f.uploaded ? '  (wgrano)' : ''}`;
+      select.appendChild(option);
+    }
+    // Domyslnie pierwszy niewgrany - tam, gdzie i tak ruszyloby zwykle wgrywanie.
+    select.value = String((files.find((f) => !f.uploaded) || files[0]).position);
+
+    const choice = await askDecision({
+      title: 'Od ktorego pliku wgrywac?',
+      message:
+        'Automat wgra wybrany plik i wszystkie po nim (takze oznaczone "wgrano"). Pliki przed nim pominie.\n\n' +
+        'Jesli wiersze z wybranego pliku lub kolejnych sa juz w rozliczeniu, najpierw je usun - inaczej beda zdublowane.',
+      tone: 'warning',
+      content: select,
+      actions: [
+        { id: 'start', label: 'Wgraj od tego pliku', className: 'btn-run' },
+        { id: 'cancel', label: 'Anuluj' },
+      ],
+    });
+    if (choice === 'start') await startUpload({ startFrom: Number(select.value) });
+  };
+
   runRow.appendChild(runBtn);
   runRow.appendChild(restartBtn);
+  runRow.appendChild(fromBtn);
   runRow.appendChild(buildAcceptToggle(toggleKey));
   runRow.appendChild(stopBtn);
   runRow.appendChild(statusSpan);

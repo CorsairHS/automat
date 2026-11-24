@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   replyUploadConfirm: (decision) => ipcRenderer.invoke('upload:confirmReply', decision),
   stopUpload: () => ipcRenderer.invoke('upload:stop'),
+  getUploadState: () => ipcRenderer.invoke('upload:state'),
+  listUploadFiles: (source) => ipcRenderer.invoke('upload:files', source),
   getDownloadsStatus: () => ipcRenderer.invoke('downloads:status'),
   getGwarantDownloadsStatus: () => ipcRenderer.invoke('downloads:statusGwarant'),
   showDownloadsFolder: () => ipcRenderer.invoke('downloads:showFolder'),

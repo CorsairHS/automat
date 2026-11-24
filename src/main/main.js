@@ -470,8 +470,13 @@ let uploadControl = null;
 // source: 'default' (Kontrola pobran) albo 'gwarant' (osobna checklista zakladki Gwarant -
 // wlasny przycisk wgrywania, pliki z lastGwarantDownloads).
 // restart: true - przycisk "Zacznij od nowa": kasuje znaczniki "wgrano" i wgrywa cala liste od 1.
-ipcMain.handle('upload:run', async (event, { confirmEach = false, source = 'default', restart = false } = {}) => {
-  if (uploadControl) return { ok: false, error: 'Wgrywanie juz trwa.' };
+// startFrom: numer pliku (1-based, kolejnosc jak na liscie) - przycisk "Wgraj od pliku..."
+// (klient, 2026-11-23): wgrywa ten plik i wszystkie po nim, takze oznaczone jako wgrane
+// (np. gdy znacznik "wgrano" jest bledny po przerwanym wgrywaniu); pliki przed nim pomija.
+ipcMain.handle('upload:run', async (event, { confirmEach = false, source = 'default', restart = false, startFrom = null } = {}) => {
+  // busy: renderer pokazuje wtedy "Zatrzymaj" dla trwajacego wgrywania (wczesniej po
+  // przebudowie UI w trakcie wgrywania zostawal tylko komunikat bez wyjscia).
+  if (uploadControl) return { ok: false, busy: true, source: uploadControl.source, error: 'Wgrywanie juz trwa.' };
   const partnertaxAccount = credentialStore.listAccounts('partnertax')[0];
   if (!partnertaxAccount) {
     return { ok: false, error: 'Brak skonfigurowanego konta PartnerTax admin.' };
@@ -484,10 +489,20 @@ ipcMain.handle('upload:run', async (event, { confirmEach = false, source = 'defa
     logger.info(`[upload${source === 'gwarant' ? ' gwarant' : ''}] zacznij od nowa - skasowano znaczniki "wgrano"`);
   }
   const allDownloads = getOrderedDownloads(sourceMap);
-  // Pliki juz wgrane zostaja na liscie (oznaczone uploadedAt), ale nie wgrywamy ich drugi raz.
-  const uploads = allDownloads.filter((d) => !d.uploadedAt);
   if (allDownloads.length === 0) {
     return { ok: false, error: 'Brak pobranych plikow do wgrania - najpierw pobierz raporty (Uber/Bolt/FreeNow).' };
+  }
+  let uploads;
+  if (startFrom != null) {
+    const startIndex = Number(startFrom) - 1;
+    if (!Number.isInteger(startIndex) || startIndex < 0 || startIndex >= allDownloads.length) {
+      return { ok: false, error: `Nie ma pliku nr ${startFrom} na liscie (plikow: ${allDownloads.length}) - odswiez liste i wybierz jeszcze raz.` };
+    }
+    uploads = allDownloads.slice(startIndex);
+    logger.info(`[upload${source === 'gwarant' ? ' gwarant' : ''}] wgrywanie od pliku ${startIndex + 1}/${allDownloads.length}: ${uploads[0].filePath}`);
+  } else {
+    // Pliki juz wgrane zostaja na liscie (oznaczone uploadedAt), ale nie wgrywamy ich drugi raz.
+    uploads = allDownloads.filter((d) => !d.uploadedAt);
   }
   if (uploads.length === 0) {
     return { ok: false, error: 'Wszystkie pliki z listy sa juz wgrane do PartnerTax.' };
@@ -498,7 +513,7 @@ ipcMain.handle('upload:run', async (event, { confirmEach = false, source = 'defa
     event.sender.send('upload:status', { message });
   };
 
-  const control = { stopRequested: false, resolveConfirm: null };
+  const control = { stopRequested: false, resolveConfirm: null, source };
   uploadControl = control;
   // Numeracja w pytaniu o akceptacje wg calej listy (razem z juz wgranymi), zeby po
   // wznowieniu bylo widac "Wgrano 5/15", a nie znowu "1/11".
@@ -552,6 +567,22 @@ ipcMain.handle('upload:run', async (event, { confirmEach = false, source = 'defa
   } finally {
     if (uploadControl === control) uploadControl = null;
   }
+});
+
+// Renderer pyta o to przy kazdej przebudowie sekcji wgrywania (render() po Zapisz/Usun konta
+// itp.), zeby nowe przyciski pokazaly trwajace wgrywanie zamiast stanu "bezczynny".
+ipcMain.handle('upload:state', () => ({ running: !!uploadControl, source: uploadControl?.source || null }));
+
+// Lista plikow do wyboru w "Wgraj od pliku..." - ta sama kolejnosc co wgrywanie.
+ipcMain.handle('upload:files', (_event, source = 'default') => {
+  const sourceMap = source === 'gwarant' ? lastGwarantDownloads : lastDownloads;
+  return getOrderedDownloads(sourceMap).map((d, index) => ({
+    position: index + 1,
+    platformId: d.platformId,
+    accountId: d.accountId,
+    fileName: path.basename(d.filePath),
+    uploaded: !!d.uploadedAt,
+  }));
 });
 
 function settleUploadConfirm(decision) {
