@@ -1,0 +1,40 @@
+name: Release
+
+# Buduje i publikuje wydanie (draft) w CorsairHS/automat-releases.
+# Uruchamia sie po wypchnieciu tagu v* (np. v1.1.11) albo recznie z zakladki Actions.
+# Wymaga sekretu RELEASES_TOKEN: token GitHub z prawem zapisu do repo automat-releases
+# (wbudowany GITHUB_TOKEN nie ma dostepu do innego repozytorium).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run release:mac-all
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run release:win
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
