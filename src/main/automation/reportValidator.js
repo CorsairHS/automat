@@ -26,12 +26,31 @@ function normalizeForCompare(text) {
     .replace(/[^a-z0-9]/g, '');
 }
 
-function companiesMatch(fileCompany, accountCompany) {
+// Uber w nazwie pliku WYCINA znaki spoza ASCII zamiast je transliterowac
+// ("Wrocław" -> "WROCAW", "Spółka" -> "SPKA"), wiec porownujemy tez wersje z usunietymi
+// polskimi znakami - inaczej "wrocaw" nie pasuje do "wroclaw".
+function normalizeStripped(text) {
+  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function namesMatch(fileName, expectedName) {
+  const pairs = [
+    [normalizeForCompare(fileName), normalizeForCompare(expectedName)],
+    [normalizeStripped(fileName), normalizeStripped(expectedName)],
+  ];
+  return pairs.some(([a, b]) => a && b && (a.includes(b) || b.includes(a)));
+}
+
+// Zgloszenie klienta 2026-12-28: Uber zmienil nazwy organizacji z nazwy firmy
+// ("UNITY DRIVE ...") na nazwe miasta ("WARSZAWA", "WROCŁAW"), wiec plik nazywa sie
+// np. "...-payments_driver-WROCAW.csv". Przyjmujemy plik, jesli nazwa w pliku pasuje do
+// skonfigurowanej firmy ALBO do miasta konta - miasto nadal chroni przed pomyleniem kont
+// (konta jednej firmy roznia sie wlasnie miastem).
+function companiesMatch(fileCompany, accountCompany, accountCity) {
   if (!fileCompany) return true;
-  const a = normalizeForCompare(fileCompany);
-  const b = normalizeForCompare(accountCompany || '');
-  if (!b) return true;
-  return a.includes(b) || b.includes(a);
+  if (!normalizeForCompare(accountCompany || '')) return true;
+  if (namesMatch(fileCompany, accountCompany)) return true;
+  return Boolean(accountCity) && namesMatch(fileCompany, accountCity);
 }
 
 function labelMatchesCity(label, city) {
@@ -176,9 +195,9 @@ function validateDownloadedReport({ platformId, account, filePath }) {
     );
   }
 
-  if (!companiesMatch(parsed.company, account.company)) {
+  if (!companiesMatch(parsed.company, account.company, account.city)) {
     throw new ReportValidationError(
-      `Zla firma w pobranym pliku (${platformId}, konto "${account.label}"): plik wskazuje na "${parsed.company}", skonfigurowana firma to "${account.company}".`
+      `Zla firma w pobranym pliku (${platformId}, konto "${account.label}"): plik wskazuje na "${parsed.company}", skonfigurowana firma to "${account.company}"${account.city ? `, miasto "${account.city}"` : ''}.`
     );
   }
 

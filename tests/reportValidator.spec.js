@@ -46,6 +46,15 @@ test.describe('companiesMatch', () => {
     expect(companiesMatch('UNITY_DRIVE_SP_Z_O_O', 'DA Investment')).toBe(false);
   });
 
+  test('Uber z nazwa organizacji = miasto (polskie znaki wyciete)', () => {
+    expect(companiesMatch('WROCAW', 'UNITY DRIVE ', 'Wrocław')).toBe(true);
+    expect(companiesMatch('WARSZAWA', 'UNITY DRIVE', 'Warszawa')).toBe(true);
+  });
+
+  test('Uber z nazwa organizacji = inne miasto niz konto -> blad', () => {
+    expect(companiesMatch('WARSZAWA', 'UNITY DRIVE', 'Wrocław')).toBe(false);
+  });
+
   test('brak firmy w pliku (FreeNow/Bolt Food) = przepuszcza', () => {
     expect(companiesMatch(null, 'DA Investment')).toBe(true);
   });
